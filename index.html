@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PostScan — Fake News & Virality Detector</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+<style>
+/* ── Reset & tokens ── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:        #0a0a0f;
+  --surface:   #111118;
+  --border:    #1e1e2e;
+  --text:      #e8e8f0;
+  --muted:     #6b6b88;
+  --accent:    #7c6af5;
+  --accent-2:  #f5476a;
+  --real:      #00e5a0;
+  --fake:      #f5476a;
+  --warn-bg:   rgba(245, 71, 106, .12);
+  --radius:    12px;
+  --font:      'Syne', sans-serif;
+  --mono:      'JetBrains Mono', monospace;
+}
+
+html, body {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  overflow-x: hidden;
+}
+
+/* noise overlay */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  opacity: .025;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Grid blobs ── */
+.blob {
+  position: fixed;
+  border-radius: 50%;
+  filter: blur(120px);
+  pointer-events: none;
+  z-index: 0;
+}
+.blob-1 { width: 600px; height: 600px; top: -200px; left: -200px;
+          background: radial-gradient(circle, rgba(124,106,245,.18), transparent 70%); }
+.blob-2 { width: 500px; height: 500px; bottom: -150px; right: -150px;
+          background: radial-gradient(circle, rgba(245,71,106,.12), transparent 70%); }
+
+/* ── Layout ── */
+.container {
+  position: relative; z-index: 1;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 64px 24px 80px;
+}
+
+/* ── Header ── */
+header { text-align: center; margin-bottom: 56px; }
+
+.logo-mark {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-size: .72rem; font-weight: 700; letter-spacing: .15em;
+  text-transform: uppercase; color: var(--muted);
+  margin-bottom: 28px;
+}
+.logo-mark span {
+  display: inline-block; width: 6px; height: 6px;
+  background: var(--accent); border-radius: 50%;
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%,100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: .4; transform: scale(1.5); }
+}
+
+h1 {
+  font-size: clamp(2.6rem, 6vw, 4rem);
+  font-weight: 800;
+  letter-spacing: -.02em;
+  line-height: 1.05;
+  background: linear-gradient(135deg, #fff 30%, var(--muted) 100%);
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  background-clip: text;
+  margin-bottom: 16px;
+}
+
+.subtitle {
+  color: var(--muted); font-size: .95rem; letter-spacing: .01em;
+  font-family: var(--mono);
+}
+
+/* ── Card ── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 32px;
+  margin-bottom: 20px;
+  backdrop-filter: blur(8px);
+}
+
+/* ── Textarea ── */
+label {
+  display: block;
+  font-size: .72rem; font-weight: 700;
+  letter-spacing: .12em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 12px;
+}
+
+textarea {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: .88rem; line-height: 1.6;
+  padding: 16px;
+  resize: vertical; min-height: 140px;
+  outline: none;
+  transition: border-color .2s;
+}
+textarea:focus { border-color: var(--accent); }
+textarea::placeholder { color: var(--muted); }
+
+/* ── Char counter ── */
+.meta-row {
+  display: flex; justify-content: space-between;
+  align-items: center; margin-top: 10px;
+}
+.char-count { font-size: .72rem; font-family: var(--mono); color: var(--muted); }
+
+/* ── Button ── */
+button.analyze-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%;
+  background: var(--accent);
+  color: #fff; border: none; border-radius: var(--radius);
+  font-family: var(--font); font-size: .95rem; font-weight: 700;
+  letter-spacing: .04em;
+  padding: 16px 24px; cursor: pointer;
+  transition: opacity .2s, transform .1s;
+  margin-top: 20px;
+}
+button.analyze-btn:hover:not(:disabled) { opacity: .88; transform: translateY(-1px); }
+button.analyze-btn:active:not(:disabled) { transform: translateY(0); }
+button.analyze-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.btn-icon { font-size: 1.1rem; }
+.spinner {
+  width: 18px; height: 18px;
+  border: 2px solid rgba(255,255,255,.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin .6s linear infinite;
+  display: none;
+}
+.loading .spinner { display: block; }
+.loading .btn-text { display: none; }
+.loading .btn-icon { display: none; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── Results ── */
+.results { display: none; }
+.results.visible { display: block; animation: fade-up .35s ease; }
+
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* section heading */
+.section-title {
+  font-size: .7rem; font-weight: 700; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--muted); margin-bottom: 16px;
+}
+
+/* ── Fake/Real result ── */
+.verdict-row {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 16px;
+}
+
+.verdict-badge {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 10px 22px; border-radius: 999px;
+  font-size: 1.05rem; font-weight: 800; letter-spacing: .04em;
+}
+.verdict-badge.fake { background: rgba(245,71,106,.15); color: var(--fake); border: 1px solid rgba(245,71,106,.3); }
+.verdict-badge.real { background: rgba(0,229,160,.12); color: var(--real); border: 1px solid rgba(0,229,160,.28); }
+.verdict-badge .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+.confidence-block { text-align: right; }
+.conf-label { font-size: .7rem; font-family: var(--mono); color: var(--muted); margin-bottom: 4px; }
+.conf-value { font-size: 2rem; font-weight: 800; letter-spacing: -.02em; font-family: var(--mono); }
+.conf-value.fake { color: var(--fake); }
+.conf-value.real { color: var(--real); }
+
+/* confidence bar */
+.conf-bar-wrap { margin-top: 16px; }
+.conf-bar-bg {
+  height: 6px; border-radius: 3px;
+  background: var(--border); overflow: hidden;
+}
+.conf-bar-fill {
+  height: 100%; border-radius: 3px;
+  transition: width .6s cubic-bezier(.4,0,.2,1);
+}
+.conf-bar-fill.fake { background: linear-gradient(90deg, #f5476a, #ff8fa3); }
+.conf-bar-fill.real { background: linear-gradient(90deg, #00e5a0, #72f5d0); }
+
+/* ── Virality ── */
+.virality-card { margin-top: 20px; }
+
+.virality-top {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 18px; flex-wrap: wrap; gap: 12px;
+}
+
+.virality-category {
+  font-size: .85rem; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; padding: 5px 14px;
+  border-radius: 6px;
+}
+.virality-category.low    { background: rgba(107,107,136,.2); color: var(--muted); border: 1px solid rgba(107,107,136,.3); }
+.virality-category.medium { background: rgba(245,179,0,.12);  color: #f5b300;      border: 1px solid rgba(245,179,0,.3); }
+.virality-category.high   { background: rgba(255,80,0,.12);   color: #ff5000;      border: 1px solid rgba(255,80,0,.3); }
+
+.virality-score { font-size: 1.8rem; font-weight: 800; font-family: var(--mono); color: var(--text); }
+.virality-score small { font-size: .9rem; color: var(--muted); }
+
+/* virality meter */
+.meter-track {
+  position: relative;
+  height: 10px; border-radius: 5px;
+  background: linear-gradient(90deg,
+    rgba(0,229,160,.6) 0%,
+    rgba(245,179,0,.8) 45%,
+    rgba(255,80,0,.9) 80%,
+    rgba(245,71,106,1) 100%
+  );
+  overflow: visible;
+}
+.meter-bg {
+  position: absolute; inset: 0;
+  background: var(--border); border-radius: 5px;
+  transform-origin: right; transition: transform .6s cubic-bezier(.4,0,.2,1);
+}
+.meter-thumb {
+  position: absolute; top: 50%; width: 14px; height: 14px;
+  background: #fff; border-radius: 50%;
+  border: 2px solid var(--bg);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 10px rgba(255,255,255,.4);
+  transition: left .6s cubic-bezier(.4,0,.2,1);
+}
+
+.meter-labels {
+  display: flex; justify-content: space-between;
+  margin-top: 8px;
+  font-size: .65rem; font-family: var(--mono); color: var(--muted);
+}
+
+/* ── Warning banner ── */
+.warning-banner {
+  display: none;
+  background: var(--warn-bg);
+  border: 1px solid rgba(245,71,106,.4);
+  border-radius: var(--radius);
+  padding: 18px 22px;
+  margin-top: 20px;
+  font-size: .93rem; font-weight: 600; color: var(--fake);
+  animation: shake .4s ease;
+}
+.warning-banner.visible { display: flex; align-items: center; gap: 12px; }
+
+@keyframes shake {
+  0%,100% { transform: translateX(0); }
+  20%,60% { transform: translateX(-4px); }
+  40%,80% { transform: translateX(4px); }
+}
+
+/* ── Error ── */
+.error-msg {
+  display: none; color: var(--fake);
+  font-size: .85rem; font-family: var(--mono);
+  background: rgba(245,71,106,.08); border: 1px solid rgba(245,71,106,.2);
+  border-radius: var(--radius); padding: 14px 18px; margin-top: 12px;
+}
+.error-msg.visible { display: block; }
+
+/* ── Model note ── */
+.model-note {
+  text-align: center; margin-top: 40px;
+  font-size: .72rem; font-family: var(--mono); color: var(--muted);
+  line-height: 1.8;
+}
+.model-note a { color: var(--accent); text-decoration: none; }
+
+/* ── Demo pills ── */
+.demo-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.demo-pill {
+  font-size: .72rem; font-family: var(--mono);
+  background: var(--border); color: var(--muted);
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 5px 12px; cursor: pointer;
+  transition: background .15s, color .15s;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 240px;
+}
+.demo-pill:hover { background: rgba(124,106,245,.15); color: var(--accent); border-color: rgba(124,106,245,.3); }
+</style>
+</head>
+<body>
+
+<div class="blob blob-1"></div>
+<div class="blob blob-2"></div>
+
+<div class="container">
+
+  <!-- Header -->
+  <header>
+    <div class="logo-mark"><span></span> PostScan AI</div>
+    <h1>Is it Real<br/>or Fabricated?</h1>
+    <p class="subtitle">LSTM · Rule-based Virality · CPU-optimized</p>
+  </header>
+
+  <!-- Input card -->
+  <div class="card">
+    <label for="post-input">Paste a social media post or headline</label>
+    <textarea id="post-input" placeholder="e.g. BREAKING: Scientists discover cure for all diseases!! 100% proven #health #viral …"></textarea>
+
+    <div class="meta-row">
+      <div class="demo-pills" id="demo-pills"></div>
+      <span class="char-count" id="char-count">0 chars</span>
+    </div>
+
+    <button class="analyze-btn" id="analyze-btn" onclick="analyze()">
+      <div class="spinner"></div>
+      <span class="btn-icon">🔍</span>
+      <span class="btn-text">Analyze Post</span>
+    </button>
+
+    <div class="error-msg" id="error-msg"></div>
+  </div>
+
+  <!-- Results -->
+  <div class="results" id="results">
+
+    <!-- Fake/Real card -->
+    <div class="card">
+      <div class="section-title">Fake News Detection</div>
+
+      <div class="verdict-row">
+        <div class="verdict-badge" id="verdict-badge">
+          <span class="dot"></span>
+          <span id="verdict-label">—</span>
+        </div>
+        <div class="confidence-block">
+          <div class="conf-label">CONFIDENCE</div>
+          <div class="conf-value" id="conf-value">—</div>
+        </div>
+      </div>
+
+      <div class="conf-bar-wrap">
+        <div class="conf-bar-bg">
+          <div class="conf-bar-fill" id="conf-bar" style="width:0%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Virality card -->
+    <div class="card virality-card">
+      <div class="section-title">Virality Score</div>
+
+      <div class="virality-top">
+        <span class="virality-category" id="virality-cat">—</span>
+        <span class="virality-score" id="virality-score">—<small>/1.0</small></span>
+      </div>
+
+      <div class="meter-track">
+        <div class="meter-bg" id="meter-bg"></div>
+        <div class="meter-thumb" id="meter-thumb" style="left:0%"></div>
+      </div>
+      <div class="meter-labels">
+        <span>Low</span><span>Medium</span><span>High</span>
+      </div>
+    </div>
+
+    <!-- Warning banner -->
+    <div class="warning-banner" id="warning-banner">
+      <span style="font-size:1.4rem">⚠️</span>
+      <span id="warning-text"></span>
+    </div>
+
+  </div>
+
+  <!-- Footer note -->
+  <p class="model-note">
+    Model: Embedding + LSTM (128-dim) · Vocab: 10 000 tokens · Max seq: 200<br/>
+    Virality: rule-based heuristics (no ML) · Runs fully on CPU<br/>
+    <br/>
+    ⚙️ Backend: <code>uvicorn api.main:app --reload</code> &nbsp;|&nbsp;
+    Dataset: <a href="https://www.kaggle.com/datasets/clmentbisaillon/fake-and-real-news-dataset" target="_blank">Kaggle Fake &amp; Real News</a>
+  </p>
+
+</div>
+
+<script>
+const API = "";   // same origin — FastAPI serves this HTML
+
+const DEMOS = [
+  "BREAKING: Scientists cure cancer with lemon juice!! #health #miracle",
+  "The Federal Reserve raised interest rates by 0.25% at its latest meeting.",
+  "GOVERNMENT IS HIDING THE TRUTH ABOUT 5G TOWERS!!! SHARE BEFORE DELETED!!",
+  "A new study published in Nature finds link between sleep and memory consolidation.",
+  "BILL GATES MICROCHIPS IN VACCINES EXPOSED!! 90% of doctors agree this is REAL!!",
+];
+
+// Populate demo pills
+const pillWrap = document.getElementById("demo-pills");
+DEMOS.forEach(d => {
+  const pill = document.createElement("button");
+  pill.className = "demo-pill";
+  pill.textContent = d.slice(0, 50) + (d.length > 50 ? "…" : "");
+  pill.title = d;
+  pill.onclick = () => {
+    document.getElementById("post-input").value = d;
+    updateCharCount();
+  };
+  pillWrap.appendChild(pill);
+});
+
+// Char counter
+const ta = document.getElementById("post-input");
+const cc = document.getElementById("char-count");
+function updateCharCount() {
+  cc.textContent = ta.value.length + " chars";
+}
+ta.addEventListener("input", updateCharCount);
+
+// ── Main analyze function ─────────────────────────────────────────────────────
+async function analyze() {
+  const text = ta.value.trim();
+  if (!text) { showError("Please enter some text first."); return; }
+
+  setLoading(true);
+  hideError();
+
+  try {
+    const res  = await fetch(`${API}/analyze`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    renderResults(data);
+
+  } catch (e) {
+    if (e.message.includes("Failed to fetch") || e.message.includes("NetworkError")) {
+      showError("Cannot reach the backend. Make sure the FastAPI server is running:\n  uvicorn api.main:app --reload");
+    } else {
+      showError(e.message);
+    }
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ── Render ────────────────────────────────────────────────────────────────────
+function renderResults(data) {
+  const { fake_news, virality, warning } = data;
+
+  // Verdict badge
+  const badge = document.getElementById("verdict-badge");
+  const label = document.getElementById("verdict-label");
+  const confVal = document.getElementById("conf-value");
+  const confBar = document.getElementById("conf-bar");
+
+  const isFake = fake_news.label === "Fake";
+  badge.className  = "verdict-badge " + (isFake ? "fake" : "real");
+  label.textContent = (isFake ? "🚨 " : "✅ ") + fake_news.label;
+  confVal.className = "conf-value " + (isFake ? "fake" : "real");
+  confVal.textContent = (fake_news.confidence * 100).toFixed(1) + "%";
+
+  confBar.className = "conf-bar-fill " + (isFake ? "fake" : "real");
+  setTimeout(() => { confBar.style.width = (fake_news.confidence * 100) + "%"; }, 50);
+
+  // Virality
+  const vScore = virality.score;
+  const vCat   = virality.category.toLowerCase();
+
+  document.getElementById("virality-cat").className   = "virality-category " + vCat;
+  document.getElementById("virality-cat").textContent = virality.category;
+  document.getElementById("virality-score").innerHTML = vScore.toFixed(3) + "<small>/1.0</small>";
+
+  // Meter: reveal colored gradient by shrinking the grey overlay from right
+  const pct = (vScore * 100).toFixed(1);
+  setTimeout(() => {
+    document.getElementById("meter-bg").style.transform = `scaleX(${1 - vScore})`;
+    document.getElementById("meter-thumb").style.left   = pct + "%";
+  }, 80);
+
+  // Warning
+  const wb = document.getElementById("warning-banner");
+  if (warning) {
+    document.getElementById("warning-text").textContent = warning;
+    wb.classList.add("visible");
+  } else {
+    wb.classList.remove("visible");
+  }
+
+  document.getElementById("results").classList.add("visible");
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function setLoading(on) {
+  const btn = document.getElementById("analyze-btn");
+  btn.disabled = on;
+  btn.classList.toggle("loading", on);
+}
+
+function showError(msg) {
+  const el = document.getElementById("error-msg");
+  el.textContent = msg;
+  el.classList.add("visible");
+}
+
+function hideError() {
+  document.getElementById("error-msg").classList.remove("visible");
+}
+
+// Enter key shortcut
+ta.addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.ctrlKey) analyze();
+});
+</script>
+</body>
+</html>
